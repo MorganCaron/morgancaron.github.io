@@ -78,7 +78,7 @@ En C++, écrire ``auto a = 1;`` revient exactement à écrire ``int a = 1;``. Le
 
 ### Réduction de la verbosité
 
-L'utilisation de ``auto`` est souvent plébiscitée pour sa **facilité d'écriture** et sa capacité à réduire la verbosité, notamment lors de la manipulation de types complexes comme les **itérateurs** (ex: ``std::vector<std::string>::iterator``). 
+L'utilisation de ``auto`` est souvent plébiscitée pour sa **facilité d'écriture** et sa capacité à réduire la verbosité, notamment lors de la manipulation de types complexes comme les **itérateurs** (ex: un itérateur sur un tableau dynamique de chaînes de caractères, ``std::vector<std::string>::iterator``). Au lieu de réécrire intégralement le type retourné par `strings.begin()`, `auto` laisse le compilateur le déduire :
 
 {% highlight cpp %}
 // Sans auto
@@ -513,6 +513,29 @@ int main()
 
 Avec cette écriture simplifiant grandement l'utilisation de templates, ``auto`` nous permet écrire plus souvent du code par rapport à des interfaces plutôt qu'à des types concrets, rendant l'ensemble des fonctions plus génériques.
 
+### Faciliter les migrations d'API
+
+Un autre avantage **majeur** à généraliser ``auto`` est de **protéger le code appelant** lorsqu'une bibliothèque fait évoluer le type de retour de ses fonctions.
+
+Un cas d'école est la transition de **Qt 5 vers Qt 6** sur la taille des conteneurs :
+- En **Qt 5**, [`QList::size()`](https://doc.qt.io/archives/qt-5.15/qlist.html#size) retournait un ``int`` ([généralement **32 bits**](/articles/cpp/size#dépendance-à-labi-et-au-modèle-de-données) **signé**).
+- En **Qt 6**, [`QList::size()`](https://doc.qt.io/qt-6/qlist.html#size) retourne désormais un [`qsizetype`](/articles/cpp/size#le-cas-particulier-de-qt-qsizetype) (entier signé sur 64 bits sur les plateformes 64 bits), un type qui a lui-même évolué entre [Qt 5](/articles/cpp/size#qsizetype-en-qt5) (où il dépendait de `sizeof(std::size_t)`) et [Qt 6](/articles/cpp/size#qsizetype-en-qt6) (où il est devenu un alias de `ptrdiff_t`).
+
+{% highlight cpp %}
+// Fragile lors d'une montée de version Qt 5 -> Qt 6 :
+int size = list.size(); // En Qt 6 : troncature potentielle et warning (-Wshorten-64-to-32)
+
+// Robuste : s'adapte automatiquement au type de retour (int en Qt 5, qsizetype en Qt 6)
+auto size = list.size();
+{% endhighlight %}
+
+Ne pas utiliser ``auto`` ici vous expose également à des [**conversions implicites**](#oublier-une-conversion-explicite), là où ``auto`` garantit de **toujours** récupérer **le type exact** retourné par la fonction.
+
+Cet avantage ne concerne d'ailleurs pas uniquement les bibliothèques tierces : il protège tout autant vos **propres appels de fonctions internes** si leurs types de retour viennent à évoluer.<br>
+Cela va également de pair avec la [**propagation complète des types**](#propagation-complete-des-types) : en combinant ``auto`` en retour et en paramètre avec des concepts, vos fonctions s'adaptent aux types de l'appelant sans lui imposer ceux de la bibliothèque.
+
+Pour approfondir l'historique de `qsizetype` et ses frictions avec `std::size_t`, consultez [l'article sur `std::size_t`](/articles/cpp/size#le-cas-particulier-de-qt-qsizetype).
+
 ### auto dans les boucles for
 
 L'utilisation de ``auto`` dans les **range-based for loops** est devenue une **pratique idiomatique** en C++ moderne. Elle permet d'écrire des boucles de manière générique, sans avoir besoin de connaître le type exact des éléments du conteneur, tout en améliorant la lisibilité. Cependant, il faut être vigilant quant aux copies inutiles.
@@ -531,7 +554,7 @@ L'utilisation de ``auto&`` permet de modifier les éléments du conteneur pendan
 
 ### auto et std::initializer_list
 
-Un point d'attention particulier concerne la déduction de ``std::initializer_list``.
+Un point d'attention particulier concerne la déduction de [`std::initializer_list`](https://en.cppreference.com/w/cpp/utility/initializer_list) (qui représente une liste de valeurs constantes passées entre accolades `{...}`).
 
 {% highlight cpp %}
 // Ok: auto déduit std::initializer_list<int>
@@ -583,7 +606,7 @@ const auto string = std::string{"hello"};
 std::string data = std::data(string); // std::string <- const char*
 {% endhighlight %}
 
-Ici, la fonction ``std::data`` retourne un ``const char*``, que nous affectons à une variable de type ``std::string``.<br>
+Ici, la fonction [`std::data`](https://en.cppreference.com/w/cpp/iterator/data) retourne un ``const char*`` (un pointeur vers le tableau de caractères interne de la chaîne), que nous affectons à une variable de type [`std::string`](https://en.cppreference.com/w/cpp/string/basic_string).<br>
 Cette affectation appelle **implicitement** le constructeur suivant:
 
 {% highlight cpp %}
@@ -677,7 +700,7 @@ std::cout << std::boolalpha << bits[0]; // Affiche "false"
 On a pourtant vu plus tôt que ``auto`` ne conserve pas les propriétés cvref d'un type retourné par une fonction. Comment se fait-il que le premier exemple affiche "true" ?
 
 Ici on est face à une particularité de la bibliothèque standard.<br>
-Le type ``std::vector<T>`` est spécialisé pour le type ``bool`` lui donnant un **comportement différent** de celui de base.<br>
+Le type [`std::vector<T>`](https://en.cppreference.com/w/cpp/container/vector) est [spécialisé pour le type `bool`](https://en.cppreference.com/w/cpp/container/vector_bool) (afin de [compacter 8 booléens par octet en mémoire](/articles/cpp/std_vector_bool#spécialisation-du-type-stdvectorbool)), ce qui lui donne un **comportement différent** de celui de base.<br>
 ``std::vector<bool>::operator[]`` **ne retourne pas un ``bool``**, mais un **proxy** permettant de modifier le bit stocké dans le conteneur. Et ce, malgré l'utilisation de ``auto`` sans référence.
 
 > Si ces problématiques autour de **``std::vector<bool>``** vous intéressent, [**un autre article**](/articles/cpp/std_vector_bool#spécialisation-du-type-stdvectorbool) développe ses particularités et vous propose une bien **meilleure alternative** ([``std::bitset``](/articles/cpp/std_vector_bool#stdbitsetn)).
@@ -1062,6 +1085,7 @@ Quelques avantages notables à utiliser ``auto`` :
 - Le type est déjà renseigné (ou déduit) à droite du signe égal, **pas de redondance** en l'écrivant aussi à gauche.
 - Les **templates** deviennent beaucoup [**plus lisibles**](#abbreviated-function-template-depuis-c20) (depuis C++20)
 - ``auto`` est le seul moyen de [**typer une lambda**](#typer-une-lambda)
+- [**Faciliter les migrations d'API**](#faciliter-les-migrations-dapi) en protégeant le code appelant lorsque le type de retour d'une fonction évolue
 
 Mais il reste un problème:<br>
 Dans l'écriture suivante, le compilateur n'est pas tenu de considérer la ligne comme étant une **simple initialisation de variable**:
@@ -1074,15 +1098,20 @@ Le compilateur peut considérer cette instruction comme étant la **création d'
 
 Ce surcoût est généralement considéré comme négligeable, sauf dans certains cas où l'opération est coûteuse:
 {% highlight cpp %}
-auto array = std::array{1, 2, 3, 4, 5};
+auto array = std::array<int, 5>{1, 2, 3, 4, 5}; // Avant C++17 : peut créer un temporaire puis le copier/déplacer
 {% endhighlight %}
 
-``std::array`` étant un [type trivial](/articles/cpp/move_semantic#type-trivial), **son déplacement fait une copie**, représentant là aussi un surcoût.<br>
-Ici aussi, on peut décider de ne pas utiliser ``auto`` pour éviter ce surcoût.
+*(Note : avant C++17, les arguments `<int, 5>` étaient obligatoires car le [CTAD (Class Template Argument Deduction)](/articles/cpp/templates#ctad-class-template-argument-deduction-depuis-c17) n'existait pas encore)*
+
+[`std::array`](https://en.cppreference.com/w/cpp/container/array) étant un [type trivial](/articles/cpp/move_semantic#type-trivial), **son déplacement fait une copie**, représentant là aussi un surcoût.<br>
+Avant C++17, on pouvait donc décider de ne pas utiliser ``auto`` pour éviter ce surcoût, en initialisant directement le tableau sans passer par un temporaire à droite du `=` :
+{% highlight cpp %}
+std::array<int, 5> array{1, 2, 3, 4, 5}; // Aggregate initialization directe : aucune copie
+{% endhighlight %}
 
 {% gif /assets/images/articles/c++/almost_always_auto/person-of-interest-please-stop.gif %}
 
-Dans certains cas, l'écriture avec ``auto`` est même impossible. Lorsqu'un type est non-copyable ET non-movable:
+Dans certains cas (avant C++17), l'écriture avec ``auto`` était même impossible. Lorsqu'un type est non-copyable ET non-movable, comme [`std::mutex`](https://en.cppreference.com/w/cpp/thread/mutex) ou [`std::lock_guard`](https://en.cppreference.com/w/cpp/thread/lock_guard), l'initialisation avec `=` exigeait l'existence d'un constructeur de copie ou de déplacement :
 {% highlight cpp %}
 auto m = std::mutex{}; // Ne compile pas en C++14
 {% endhighlight %}
@@ -1099,18 +1128,28 @@ Ceci explique le "**Almost**" dans "Almost Always Auto". On est passé à ça �
 
 {% gif /assets/images/articles/c++/almost_always_auto/person-of-interest-i-believed-in-you.gif %}
 
-Bien que "**Almost** Always Auto" reste pertinent, la transition vers [**Always Auto**](#aa-always-auto-depuis-c17) s'est imposée grâce aux optimisations introduites en C++17.
+Bonne nouvelle cependant : la [*guaranteed copy elision* en C++17](https://en.cppreference.com/cpp/language/copy_elision#Prvalue_semantics_%28%22guaranteed_copy_elision%22%29) **résout ces deux problèmes**. Ces écritures avec ``auto`` compilent désormais sans erreur (y compris pour ``std::mutex`` et ``std::lock_guard``) et **sans surcoût de copie** sur des types comme ``std::array``.<br>
+Bien que "**Almost** Always Auto" reste pertinent sur d'anciens standards, la transition vers [**Always Auto**](#aa-always-auto-depuis-c17) s'est imposée grâce aux optimisations introduites en C++17.
 
-Certains développeurs préfèrent utiliser ``auto`` **avec parcimonie**, en **remplacement de types particulièrement verbeux** (notamment les **itérateurs**).
+Certains développeurs préfèrent utiliser ``auto`` **avec parcimonie**, principalement en **remplacement de types particulièrement verbeux** (notamment les **itérateurs**), lorsque le **type est déjà explicitement visible à droite** et/ou que son utilisation rend le code **plus lisible**. C'est notamment la position du [**Google C++ Style Guide**](https://google.github.io/styleguide/cppguide.html#auto) et des [**LLVM Coding Standards**](https://llvm.org/docs/CodingStandards.html#use-auto-type-deduction-to-make-code-more-readable), qui **rejettent explicitement l'approche _Almost Always Auto_**, ou plus modérément des [**C++ Core Guidelines (ES.11)**](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines#es11-use-auto-to-avoid-redundant-repetition-of-type-names) qui proposent d'utiliser *auto* pour éviter la redondance sans recommander explicitement l'[*Always Auto*](#aa-always-auto-depuis-c17).
 
-Parfois en évitant de l'utiliser à cause des noms de fonctions et variables **pas assez explicites** sur le type qu'elles contiennent ou retournent (c'est l'argument principal que j'entends).<br>
+Dans le même esprit, certains évitent ``auto`` à cause de noms de fonctions et de variables **pas assez explicites** sur le type qu'elles contiennent ou retournent : pour eux, le type de retour renseigné explicitement participe à la compréhension de ce que fait la fonction (c'est l'argument principal que j'entends). Pour ma part, je recommande plutôt de rendre les noms de variables et fonctions plus explicites.<br>
 Ceci est très courant, notamment dans un cadre professionnel où plusieurs développeurs collaborent sur le même projet.<br>
 Dans ce contexte, les outils modernes comme les IDE qui **affichent les types au survol** peuvent atténuer les inconvénients d'une généralisation de ``auto``.<br>
-Je voudrais aussi souligner [cet avantage](#auto-par-défaut) à généraliser l'utilisation de ``auto``.
+Je voudrais aussi souligner [cet avantage](#faciliter-les-migrations-dapi) à généraliser l'utilisation de ``auto``.
 
-D'autres seraient même tentés de ne jamais utiliser ``auto``, et passer à côté de tous les autres avantages qu'il apporte.
+D'autres développeurs vont encore plus loin et sont tentés de **ne jamais utiliser ``auto``**, par crainte de perdre leur maîtrise sur leur typage. Ce choix strict fait toutefois passer à côté de tous les autres avantages qu'apporte ``auto`` (initialisation forcée, absence de conversions implicites silencieuses, généricité, etc).
 
-Et d'autres personnes prônent l'utilisation **quasi systématique** de ``auto``, comme Scott Meyers ([Effective Modern C++](https://www.amazon.fr/Effective-Modern-C-Scott-Meyers/dp/1491903996)) et [Herb Sutter](https://herbsutter.com/2013/08/12/gotw-94-solution-aaa-style-almost-always-auto/).
+Et à l'opposé, d'autres prônent l'utilisation **quasi systématique** de ``auto``, comme Scott Meyers ([*Effective Modern C++*, conseils 5 et 6](https://www.amazon.fr/Effective-Modern-C-Scott-Meyers/dp/1491903996)) et [Herb Sutter (GotW #94)](https://herbsutter.com/2013/08/12/gotw-94-solution-aaa-style-almost-always-auto/).
+
+> De par mes expériences personnelles en contexte professionnel, ce que je constate sur les projets historiques est un **refus catégorique d'``auto``**, suivi de **réunions/présentations/échanges** sur les avantages à l'adopter, d'abord dans **certaines situations** [pour la lisibilité](#réduction-de-la-verbosité) puis dans des **cas plus spécifiques** (comme les **templates** [¹](#auto-couplé-aux-templates) [²](#abbreviated-function-template-depuis-c20)), **se généralisant progressivement** à d'autres usages pour diverses raisons citées dans cet article.
+>
+> Les équipes attendent souvent que ce genre de changement soit décidé comme devant être **directement généralisé** à tout le projet, mais je constate que cette adoption se fait **au rythme de la prise de confiance et d'habitude des développeurs**, chacun à son rythme, sans que ce soit forcé ou proscrit de manière bien tranchée.
+>
+> Pour les projets de groupe (non *open source*) qui décident de passer à un usage d'``auto`` avec parcimonie, je trouve personnellement plus sain de ne pas figer de règle stricte sur l'usage ou non d'``auto`` dans chaque situation. Tant que les développeurs s'accordent plus ou moins sur une philosophie *Almost Always Auto*.
+>
+> La rédaction de cet article est d'ailleurs en majorité motivée par mon intention de **fournir toutes les billes décisionnaires** nécessaires à quiconque voudrait se positionner dans son niveau d'adoption de ce mot-clé, tout en connaissant [les pièges](#oublier-une-conversion-explicite) dans chaque situation.
+{: #retour-experience-auto}
 
 ## ``auto`` as a return type (depuis C++14)
 
@@ -1839,9 +1878,9 @@ En C++17, le langage garantit la [copy elision](/articles/cpp/copy_elision), fai
 
 La [copy elision](/articles/cpp/copy_elision) est une optimisation qui élimine la création et la copie d'objets temporaires ([prvalue](/articles/cpp/value_categories#prvalue)). Au lieu de créer une copie intermédiaire, l'objet est directement construit à l'emplacement final.
 
-Suite à ce changement dans le langage, Herb Sutter soutient le passage de AAA à AA.
+Suite à ce changement dans le langage ([*guaranteed copy elision* en C++17](https://en.cppreference.com/cpp/language/copy_elision#Prvalue_semantics_%28%22guaranteed_copy_elision%22%29)), la principale restriction technique qui motivait le *« Almost »* dans le [GotW #94 d'Herb Sutter](https://herbsutter.com/2013/08/12/gotw-94-solution-aaa-style-almost-always-auto/) (l'impossibilité d'utiliser ``auto`` pour les types non-déplaçables comme ``std::mutex`` ou le surcoût sur les types triviaux) disparaît, permettant de passer d'un style **AAA** (*Almost Always Auto*) à **AA** (*Always Auto*).
 
-A votre tour de prendre le pas et d'adopter ``auto`` dans vos projets.
+A votre tour de prendre le pas et d'adopter ``auto`` dans vos projets! 🥳
 
 {% gif /assets/images/articles/c++/almost_always_auto/person-of-interest-fusco.gif %}
 
@@ -1850,6 +1889,7 @@ A votre tour de prendre le pas et d'adopter ``auto`` dans vos projets.
 - Privilégiez **``const auto&``** par défaut pour les objets complexes pour éviter les copies.
 - Utilisez **``auto*``** pour rendre explicite le fait que vous travaillez avec des pointeurs.
 - Ne voyez pas ``auto`` comme un joker, mais comme un moyen de **rendre les conversions explicites**.
+- Utilisez ``auto`` pour [**protéger votre code lors des migrations d'API**](#faciliter-les-migrations-dapi) (en évitant de figer les types de retour) et pour [**propager les types de bout en bout**](#propagation-complete-des-types) (paramètres + retour) : cela facilite aussi bien l'évolution de vos propres fonctions que les montées de version de vos dépendances.
 
 > À noter que l'utilisation de ``auto`` est **interdite pour les variables membres non-statiques** d'une classe ou structure. Celles-ci doivent avoir un type explicite car le compilateur doit connaître la taille et le layout de la classe au moment de sa définition.
 
@@ -1917,7 +1957,7 @@ Bien que reposant sur la même syntaxe concise, ces deux mécanismes fonctionnen
 > Couplée aux **concepts** (par exemple ``auto process(std::ranges::input_range auto&& range)``), cette syntaxe permet une **programmation par contrat** où **les types de l'appelant se propagent naturellement sans créer de dépendance rigide à un conteneur** concret. Pour comprendre l'intérêt de cette approche lors des refactorisations et des montées de version de dépendances, consultez le [**Guide de refactorisation, migration et modernisation d'une codebase C++**](/articles/cpp/refactoring_and_modernization#4-templates-auto-et-programmation-par-contrat).
 
 > Attention, derrière ses airs de [placeholder type specifiers](#placeholder-type-specifiers-depuis-c11), il s'agit ici bien de **types templatés**.<br>
-> Une template n'est **pas toujours souhaitable**. Dans cette situation il faut n'utiliser ``auto`` que si une template est souhaitée.
+> Une template n'est **pas toujours souhaitable** : elle impose généralement de définir la fonction dans un header (`.hpp`) ce qui allonge le temps de compilation. Par exemple, dans `sum`, on pourrait préférer contraindre `lhs` et `rhs` à partager un même type (`template<class T> auto sum(T lhs, T rhs)`) ou utiliser un type concret plutôt que d'autoriser n'importe quelle paire de types supportant `+`. Il ne faut donc utiliser ``auto`` en paramètre que si une template est réellement souhaitée.
 {: .block-warning }
 
 > Notez aussi que les deux paramètres de ``auto sum(auto lhs, auto rhs) -> auto`` auront chacun leur propre type template.<br>
@@ -1966,6 +2006,39 @@ auto sum(auto... types) -> auto
 	return (types + ...);
 }
 {% endhighlight %}
+
+### Propagation complète des types : combiner ``auto`` en paramètre et en retour {#propagation-complete-des-types}
+
+Combiner [``auto`` en **paramètre de fonction** (C++20)](#abbreviated-function-template-depuis-c20) (contraint par un **concept**) et [``auto`` en **type de retour** (C++14)](#auto-as-a-return-type-depuis-c14) permet une **propagation bidirectionnelle des types** de l'appelant.
+
+Imaginons une bibliothèque qui imposerait ses propres types concrets (par exemple ``QList<QString>`` de Qt) : l'appelant qui travaille avec des types standards (``std::vector<std::string>``) serait contraint de convertir ses données à l'entrée puis à la sortie.
+
+En remplaçant les types figés par des **concepts couplés à ``auto``** :
+{% highlight cpp %}
+// Rigide : force l'appelant à convertir vers les types de la bibliothèque
+QList<QString> filterNonEmpty(const QList<QString>& items);
+
+// Souple (C++20) : propage le type de l'appelant en entrée ET en sortie
+auto filterNonEmpty(std::ranges::input_range auto&& items)
+{
+    auto result = std::decay_t<decltype(items)>{};
+    for (const auto& item : items)
+    {
+        if (not std::ranges::empty(item))
+            result.push_back(item);
+    }
+    return result;
+}
+{% endhighlight %}
+
+- **A l'entrée** : le paramètre ``auto`` contraint par un concept **accepte directement le type de l'appelant** (``std::vector``, ``QList``, etc.) **sans conversion imposée**.
+- **A la sortie** : le type de retour ``auto`` (récupéré par l'appelant avec ``auto filtered = filterNonEmpty(myVector);``) propage le type résultant dans l'autre direction, **sans que l'appelant subisse les choix de la bibliothèque**.
+
+Couplée aux fonctions de [`std::ranges`](https://en.cppreference.com/w/cpp/ranges) (comme [`std::ranges::empty`](https://en.cppreference.com/w/cpp/ranges/empty) plutôt que `.empty()`), cette approche produit un code bien plus générique : elle fonctionne non seulement avec les **conteneurs standards ou tiers**, mais aussi avec les **tableaux C classiques** (`T[N]`) et **tout type personnalisé** (*user-defined*) compatible.<br>
+C'est d'ailleurs **la philosophie même de la bibliothèque standard**, notamment à travers :
+- [`<iterator>`](https://en.cppreference.com/w/cpp/header/iterator) : [`std::begin`](https://en.cppreference.com/w/cpp/iterator/begin), [`std::end`](https://en.cppreference.com/w/cpp/iterator/end), [`std::size`](https://en.cppreference.com/w/cpp/iterator/size), [`std::empty`](https://en.cppreference.com/w/cpp/iterator/empty), etc.
+- [`<algorithm>`](https://en.cppreference.com/w/cpp/algorithm) : [`std::find_if`](https://en.cppreference.com/w/cpp/algorithm/find), [`std::transform`](https://en.cppreference.com/w/cpp/algorithm/transform), [`std::sort`](https://en.cppreference.com/w/cpp/algorithm/sort), etc.
+- [`<ranges>`](https://en.cppreference.com/w/cpp/ranges) : [`std::ranges::begin`](https://en.cppreference.com/w/cpp/ranges/begin), [`std::ranges::size`](https://en.cppreference.com/w/cpp/ranges/size), [`std::views::filter`](https://en.cppreference.com/w/cpp/ranges/filter_view), [`std::views::transform`](https://en.cppreference.com/w/cpp/ranges/transform_view), [`std::ranges::sort`](https://en.cppreference.com/w/cpp/algorithm/ranges/sort), etc.
 
 ### Piège des types dépendants : quand ``auto`` force la syntaxe ``variable.template function<T>()`` {#piege-types-dependants-auto-template}
 
@@ -2367,7 +2440,7 @@ Si **son adoption n'est pas universelle**, les principes d'[AAA (**Almost Always
 
 En somme, ``auto`` symbolise la modernisation du C++. Il offre des **solutions élégantes et génériques** tout en respectant les exigences de **performance et de sécurité**. En le maîtrisant, les développeurs disposent d'un levier puissant pour rendre leur code **plus propre, maintenable et générique**.
 
-A titre personnel, je recommande une approche pragmatique: adopter ``auto`` **par défaut (AA) dans un code bien organisé** et opter pour des stratégies plus explicites **(AAA) sur les projets collaboratifs où le code historique ne serait pas assez explicite**.
+A titre personnel, je recommande une approche pragmatique: adopter ``auto`` **par défaut (AA) dans un code bien organisé** et opter pour des stratégies plus explicites **(AAA) sur les projets collaboratifs où le code historique ne serait pas assez explicite**, tout en laissant cette adoption évoluer progressivement au sein de l'équipe ([comme je le partage plus haut](#retour-experience-auto)). L'essentiel est désormais d'avoir toutes les billes en main pour vous positionner.
 
 ---
 
