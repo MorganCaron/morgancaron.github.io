@@ -2040,6 +2040,10 @@ C'est d'ailleurs **la philosophie même de la bibliothèque standard**, notammen
 - [`<algorithm>`](https://en.cppreference.com/w/cpp/algorithm) : [`std::find_if`](https://en.cppreference.com/w/cpp/algorithm/find), [`std::transform`](https://en.cppreference.com/w/cpp/algorithm/transform), [`std::sort`](https://en.cppreference.com/w/cpp/algorithm/sort), etc.
 - [`<ranges>`](https://en.cppreference.com/w/cpp/ranges) : [`std::ranges::begin`](https://en.cppreference.com/w/cpp/ranges/begin), [`std::ranges::size`](https://en.cppreference.com/w/cpp/ranges/size), [`std::views::filter`](https://en.cppreference.com/w/cpp/ranges/filter_view), [`std::views::transform`](https://en.cppreference.com/w/cpp/ranges/transform_view), [`std::ranges::sort`](https://en.cppreference.com/w/cpp/algorithm/ranges/sort), etc.
 
+> En somme, comme le souligne [Herb Sutter dans le GotW #94 (point 2)](https://herbsutter.com/2013/08/12/gotw-94-solution-aaa-style-almost-always-auto/), on code le plus souvent **par rapport à des interfaces plutôt qu'à des types concrets**.
+>
+> Autrement dit, **peu importe** qu'une variable soit **exactement** un ``std::string``, un ``std::string_view`` ou un ``const char*``, **tant que l'interface garantit** qu'il s'agit d'une **chaîne manipulable comme telle**.
+
 ### Piège des types dépendants : quand ``auto`` force la syntaxe ``variable.template function<T>()`` {#piege-types-dependants-auto-template}
 
 L'utilisation de ``auto`` en [paramètre d'une fonction (C++20)](#abbreviated-function-template-depuis-c20) ou d'une [lambda générique (C++14)](#lambdas-generiques-depuis-c14) cache une conséquence importante : **le paramètre ainsi déclaré a un type template dépendant (*dependent type*)**.
